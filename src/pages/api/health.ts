@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 
 // 배포 점검용 — 값은 절대 내보내지 않는다. 환경값이 "있나/형식이 맞나"와 DB·Gemini 왕복 상태 코드만.
 // 접근 코드 없이 열린다(미들웨어 예외). 2026-11-21 첫 배포 때 503 원인을 콘솔 없이 가리려고 신설.
-const NAMES = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'GEMINI_API_KEY', 'LAWBOT_ACCESS_CODE'] as const;
+const NAMES = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'GEMINI_API_KEY', 'LAWBOT_ACCESS_CODE', 'LAWBOT_PASS_SECRET'] as const;
 
 const read = (n: string) =>
     process.env[n] ?? (import.meta.env as Record<string, string | undefined>)[n];
@@ -18,6 +18,8 @@ export const GET: APIRoute = async () => {
         // 헤더에 실을 값은 공백·줄바꿈·비ASCII 가 섞이면 fetch 가 요청 전에 던진다(network-error 로 보임).
         headerSafe: Object.fromEntries(['SUPABASE_SECRET_KEY', 'GEMINI_API_KEY'].map((n) =>
             [n, /^[\x21-\x7e]+$/.test(read(n) ?? '')])),
+        // 회원 입장권 비밀값 — 16자 미만이면 회원 경로가 닫힌다(lib/pass.ts)
+        LAWBOT_PASS_SECRET_length: (read('LAWBOT_PASS_SECRET') ?? '').length,
         GEMINI_API_KEY_length: (read('GEMINI_API_KEY') ?? '').length,
     };
     let db: number | string = 'skipped';
