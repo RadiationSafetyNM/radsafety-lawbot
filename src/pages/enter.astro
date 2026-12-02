@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { COOKIE, codeOk, tokenFor, whoOf, gateState, recordFail, PER_IP } from '../lib/gate';
+import { COOKIE_M, SESSION_SEC, passMember, sessionFor } from '../lib/pass';
 
 // 클라이언트 IP — Vercel 어댑터는 clientAddress 를 준다. 없으면 프록시 헤더.
 let ip = 'unknown';
@@ -10,15 +11,31 @@ try { ip = Astro.clientAddress; } catch {
 const who = whoOf(ip);
 
 let msg = '';
+const secure = Astro.url.protocol === 'https:';
+// 회원 입장권 — radsafety 앱의 '법령 챗봇' 카드가 ?pass=… 를 붙여 보낸다. 맞으면 회원 세션을 주고 첫 화면으로.
+// 나중에 들어온 방식이 이긴다: 회원으로 들어오면 접근 코드 쿠키를 지우고, 접근 코드로 들어오면 회원 쿠키를 지운다.
+const pass = Astro.url.searchParams.get('pass');
+if (pass !== null) {
+    const member = passMember(pass);
+    if (member) {
+        Astro.cookies.set(COOKIE_M, sessionFor(member), {
+            path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: SESSION_SEC,
+        });
+        Astro.cookies.delete(COOKIE, { path: '/' });
+        return Astro.redirect('/');
+    }
+    msg = '입장 확인 시간이 지났습니다. RadSafety 앱에서 「법령 챗봇」을 다시 눌러 주십시오.';
+}
 if (Astro.request.method === 'POST') {
     const state = await gateState(who);
     if (state === 'ok') {
         const code = String((await Astro.request.formData()).get('code') ?? '');
         if (codeOk(code)) {
             Astro.cookies.set(COOKIE, tokenFor(code), {
-                path: '/', httpOnly: true, sameSite: 'lax', secure: Astro.url.protocol === 'https:',
+                path: '/', httpOnly: true, sameSite: 'lax', secure,
                 maxAge: 60 * 60 * 24 * 30,
             });
+            Astro.cookies.delete(COOKIE_M, { path: '/' });
             return Astro.redirect('/');
         }
         await recordFail(who);
@@ -36,10 +53,17 @@ if (Astro.request.method === 'POST') {
 ---
 <Base title="접근 코드">
     <h1>방사선안전 법령 질의</h1>
-    <p class="sub">시험 운영 중입니다. 접근 코드를 입력해 주십시오.</p>
-    <form method="post" class="card">
-        <input type="password" name="code" placeholder="접근 코드" autofocus required />
-        {msg && <p class="err">{msg}</p>}
-        <p style="margin:12px 0 0"><button type="submit">들어가기</button></p>
-    </form>
+    <p class="sub">
+        RadSafety 앱의 승인된 회원이 이용할 수 있습니다.
+        <a href="https://radsafety.kr">RadSafety 앱</a>에 로그인한 뒤 첫 화면의 「법령 챗봇」을 눌러 들어와 주십시오.
+    </p>
+    {msg && <p class="err">{msg}</p>}
+    <p class="sub"><a href="/upcoming">개정 예정 법령</a>은 로그인 없이 볼 수 있습니다.</p>
+    <details>
+        <summary class="sub">운영자용 접근 코드</summary>
+        <form method="post" action="/enter" class="card">
+            <input type="password" name="code" placeholder="접근 코드" required />
+            <p style="margin:12px 0 0"><button type="submit">들어가기</button></p>
+        </form>
+    </details>
 </Base>

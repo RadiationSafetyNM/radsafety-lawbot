@@ -1,10 +1,11 @@
 import type { APIRoute } from 'astro';
 import { ask } from '../../lib/ask';
 import { takeAsk, LIMIT_MSG } from '../../lib/limit';
+import { COOKIE_M, sessionMember } from '../../lib/pass';
 
 const MAX_Q = 500;
 
-export const POST: APIRoute = async ({ request, clientAddress }) => {
+export const POST: APIRoute = async ({ request, clientAddress, cookies }) => {
     const json = (body: unknown, status = 200) =>
         new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     let q = '';
@@ -23,7 +24,8 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     try { ip = clientAddress; } catch {
         ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
     }
-    const take = await takeAsk(ip);
+    // 회원 입장권으로 들어왔으면 회원 단위로, 아니면(접근 코드) 접속 주소 단위로 센다
+    const take = await takeAsk(ip, sessionMember(cookies.get(COOKIE_M)?.value));
     if (take.state !== 'ok') return json({ error: LIMIT_MSG[take.state] }, take.state === 'unknown' ? 503 : 429);
     try {
         return json({ ...(await ask(q, asOf)), left: take.left });

@@ -1,7 +1,10 @@
 ---
 import Base from '../layouts/Base.astro';
 import { todayKST } from '../lib/ask';
+import { COOKIE_M, sessionMember } from '../lib/pass';
+import { perMember, SORRY } from '../lib/limit';
 const today = todayKST();
+const member = sessionMember(Astro.cookies.get(COOKIE_M)?.value);
 ---
 <Base>
     <nav class="top"><strong>질문하기</strong><a href="/upcoming">개정 예정</a></nav>
@@ -10,6 +13,7 @@ const today = todayKST();
         오늘 시행 중인 법령으로 답합니다. 바뀔 예정인 조문은 날짜와 함께 알려 드립니다.
         답변은 참고용이며, 생성형 AI가 정리한 것이라 오류가 있을 수 있습니다. 중요한 판단은 근거 조문 원문으로 확인해 주십시오.
     </p>
+    {member && <p class="sub" id="limitnote">질문은 하루 {perMember()}건까지 할 수 있습니다. {SORRY}</p>}
 
     <form id="f" class="card">
         <textarea id="q" maxlength="500" placeholder="예) 방사선안전관리자는 어떻게 선임하고 신고해야 합니까?" required></textarea>
