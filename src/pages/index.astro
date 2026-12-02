@@ -21,6 +21,7 @@ const today = todayKST();
 
     <section id="out" hidden>
         <p id="asofnote" class="sub"></p>
+        <p id="leftnote" class="sub"></p>
         <div id="checks"></div>
         <div class="card"><div id="answer"></div>
             <div id="fb">
@@ -180,6 +181,8 @@ $('f').addEventListener('submit', async (e) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error ?? '오류가 발생했습니다');
         $('asofnote').textContent = d.asOf === asof.dataset.today ? '' : `기준일 ${kdate(d.asOf)} 로 답한 결과입니다.`;
+        // 하루 한도가 가까울 때만 알린다(평소에는 숫자를 띄우지 않는다)
+        $('leftnote').textContent = typeof d.left === 'number' && d.left <= 5 ? `오늘 남은 질문 ${d.left}회` : '';
         $('checks').innerHTML = checksBox(d.checks);
         $('answer').innerHTML = renderAnswer(d.answer);
         last = { question, answer: d.answer, sources: d.sources, asOf: d.asOf };

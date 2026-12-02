@@ -1,9 +1,10 @@
 import type { APIRoute } from 'astro';
 import { ask } from '../../lib/ask';
+import { takeAsk, LIMIT_MSG } from '../../lib/limit';
 
 const MAX_Q = 500;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
     const json = (body: unknown, status = 200) =>
         new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     let q = '';
@@ -17,8 +18,15 @@ export const POST: APIRoute = async ({ request }) => {
     }
     if (!q) return json({ error: '질문을 입력해 주십시오' }, 400);
     if (q.length > MAX_Q) return json({ error: `질문은 ${MAX_Q}자 이내로 써 주십시오` }, 400);
+    // 하루 한도 — 형식이 맞는 질문만 센다(빈 질문·긴 질문은 위에서 걸러져 횟수를 쓰지 않는다)
+    let ip = 'unknown';
+    try { ip = clientAddress; } catch {
+        ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    }
+    const take = await takeAsk(ip);
+    if (take.state !== 'ok') return json({ error: LIMIT_MSG[take.state] }, take.state === 'unknown' ? 503 : 429);
     try {
-        return json(await ask(q, asOf));
+        return json({ ...(await ask(q, asOf)), left: take.left });
     } catch (e) {
         console.error('[lawbot] ask 실패', e);
         return json({ error: '답변을 만들지 못했습니다. 잠시 뒤 다시 시도해 주십시오.' }, 502);
