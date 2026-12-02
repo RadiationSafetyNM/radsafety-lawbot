@@ -3,6 +3,8 @@ import Base from '../layouts/Base.astro';
 import { upcoming, type Entry, type Seg } from '../lib/upcoming';
 import { prenotice, type Notice } from '../lib/prenotice';
 
+// 접근 코드 없이 열리는 화면 — 누구에게나 같은 내용이므로 CDN 이 10분간 대신 답하게 한다(DB 조회를 아낀다).
+Astro.response.headers.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
 let data: Awaited<ReturnType<typeof upcoming>> | null = null, error = '';
 try { data = await upcoming(); } catch (e) { error = (e as Error).message; }
 const pre: { main: Notice[]; other: Notice[] } = data ? await prenotice(data.today) : { main: [], other: [] };
