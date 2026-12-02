@@ -26,6 +26,8 @@ const byLaw = <T extends { law: string }>(hs: T[]) => {
 const fold = (d: Seg[]) => d.filter((s, i) => s.t !== 'same' || d[i - 1]?.t !== 'same' || d[i + 1]?.t !== 'same');
 /** 짝지어진 줄은 달라진 낱말만, 통째로 새로 생기거나 없어지는 줄은 표시 없이 색 띠만. */
 const parts = (s: Seg) => s.parts ?? [{ s: s.text, c: false }];
+// 개정 꼬리표(<개정 2026.5.19> 등)는 내용 변화가 아니므로 강조하지 않는다 — 달라진 낱말만 눈에 띄게.
+const hot = (x: { s: string; c: boolean }) => x.c && !/^\s*<(개정|신설|본조신설|전문개정)[^>]*>\s*$/.test(x.s);
 ---
 <Base title="개정 예정 — 의료 방사선안전">
     <nav class="top"><a href="/">질문하기</a><strong>개정 예정</strong></nav>
@@ -43,7 +45,7 @@ const parts = (s: Seg) => s.parts ?? [{ s: s.text, c: false }];
             {es.map((e) => <details class="up">
                 <summary>{e.title} <span class={`tag ${e.kind === '개정' ? '' : 'hl'}`}>{e.kind}</span>{e.cls === 'new' && <span class="tag hl">분류 전</span>}
                     {e.note && <p class="note">{e.note}</p>}</summary>
-                <div class="diff">{fold(e.diff).map((s) => <p class={s.t}>{parts(s).map((x) => x.c ? <mark>{x.s}</mark> : x.s)}</p>)}</div>
+                <div class="diff">{fold(e.diff).map((s) => <p class={s.t}>{parts(s).map((x) => hot(x) ? <mark>{x.s}</mark> : x.s)}</p>)}</div>
             </details>)}
         </section>)}
 
@@ -84,7 +86,7 @@ const parts = (s: Seg) => s.parts ?? [{ s: s.text, c: false }];
             {data.other.map((e) => <details class="up">
                 <summary>{e.title} <span class="tag">{kdate(e.date)}</span> <span class="tag">{e.kind}</span>{e.topics.map((t) => <span class="tag">{t}</span>)}
                     {e.note && <p class="note">{e.note}</p>}</summary>
-                <div class="diff">{fold(e.diff).map((s) => <p class={s.t}>{parts(s).map((x) => x.c ? <mark>{x.s}</mark> : x.s)}</p>)}</div>
+                <div class="diff">{fold(e.diff).map((s) => <p class={s.t}>{parts(s).map((x) => hot(x) ? <mark>{x.s}</mark> : x.s)}</p>)}</div>
             </details>)}
         </details>}
         {data.hidden.length > 0 && <details class="more">
@@ -115,8 +117,12 @@ details.up summary { cursor: pointer; font-weight: 600; }
 .diff .del { border-left-color: #c0392b; background: color-mix(in srgb, #c0392b 9%, transparent); }
 .diff .add { border-left-color: #1f6fb5; background: color-mix(in srgb, #1f6fb5 10%, transparent); }
 .diff mark { background: transparent; color: inherit; }
-.diff .del mark { text-decoration: line-through; background: color-mix(in srgb, #c0392b 22%, transparent); }
-.diff .add mark { font-weight: 700; background: color-mix(in srgb, #1f6fb5 24%, transparent); }
+/* 달라진 낱말이 한눈에 보이게(2026-12-02): 낱말 단위로 갈린 줄은 같은 부분을 흐리게 하고, 달라진 부분만 짙은 바탕 + 흰 글자.
+   통째로 새로 생기거나 없어지는 줄(mark 없음)은 흐리게 하지 않는다. */
+.diff p:has(mark) { color: var(--sub); }
+.diff mark { padding: 1px 4px; border-radius: 4px; font-weight: 700; color: #fff; }
+.diff .del mark { text-decoration: line-through; background: #c0392b; }
+.diff .add mark { background: #1f6fb5; }
 .pend { border-style: dashed; margin-bottom: 8px; }
 details.pre { border-style: dashed; }
 details.pre a, .hid a { color: var(--accent); }
