@@ -15,4 +15,6 @@ with open(out, 'w', encoding='utf-8') as f:
     f.write(f'export const SYS_UPCOMING = {json.dumps(_prompt.SYS_UPCOMING, ensure_ascii=False)};\n')
     f.write(f'export const SYS_GUIDE = {json.dumps(_prompt.SYS_GUIDE, ensure_ascii=False)};\n')
     f.write(f'export const SYS_GUIDE_DIFF = {json.dumps(_prompt.SYS_GUIDE_DIFF, ensure_ascii=False)};\n')
+    f.write(f'export const SYS_PUB = {json.dumps(_prompt.SYS_PUB, ensure_ascii=False)};\n')
+    f.write(f'export const SYS_PUB_DIFF = {json.dumps(_prompt.SYS_PUB_DIFF, ensure_ascii=False)};\n')
 print('wrote', os.path.relpath(out))

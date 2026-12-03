@@ -3,7 +3,7 @@
 // 임베딩 규약(모델·taskType·차원·재정규화)이 어긋나면 에러 없이 검색 순위만 나빠진다.
 import { env } from './env';
 import { rpc, select } from './db';
-import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF } from './prompt';
+import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF } from './prompt';
 import { pending, type Pending } from './tracker';
 import { expand } from './query';
 import { check, type Checks } from './verify';
@@ -47,8 +47,11 @@ export type Source = {
 type GuideRow = { chunk_id: string; content: string; similarity: number;
     metadata: Record<string, unknown> & { cites_changed?: Changed[] } };
 /** 지침이 인용한 조문 중 발간(2022-10) 뒤 개정됐거나 바뀔 예정인 것. 인입 때 계산해 둔 값이다. */
-export type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean };
-export type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[] };
+/** whole: 고시는 조 단위 개정 표시가 없다 — "고시가 개정됐다"까지만 안다(어느 조인지는 확인 필요). */
+export type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean };
+/** label·sub·published: 칸 제목과 "발간 뒤 바뀐 조문" 문구에 쓴다(수검 가이드 / KINS 간행물). */
+export type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[];
+    label: string; sub: string; published: string };
 export type Answer = { answer: string; asOf: string; sources: Source[]; upcoming: Source[]; pending: Pending[]; checks: Checks;
     guide: Guide | null };
 
@@ -149,18 +152,24 @@ const toSource = (r: Row): Source => ({
 });
 
 /** 지침 조각 제목. _ask.py 의 guide_title() 과 같은 규칙. */
+const guideId = (g: GuideRow) => String(g.metadata.guide_id ?? 'kins2022');
+/** KINS 이용자지원간행물(짧은 지침·안내자료) — 수검 가이드가 아닌 것. 편(Part)이 없다. */
+const isPub = (g: GuideRow) => guideId(g) !== 'kins2022';
+
 function guideTitle(g: GuideRow): string {
     const m = g.metadata as Record<string, string>;
+    if (isPub(g)) return `${m.short || m.law_title} ${m.section ?? ''} (p.${m.printed_pages ?? '?'})`;
     const crumbs = [m.part, m.section || m.chapter, m.subsection].filter(Boolean);
     return `수검 가이드(2022) ${crumbs.join(' > ')} (p.${m.printed_pages ?? '?'})`;
 }
 
 /** '원자력안전법 시행규칙 제121조' → 기준일 현행 본문. _ask.py 의 current_article() 과 같은 조회. */
-async function currentArticle(cite: string, today: string): Promise<string> {
+async function currentArticle(cite: string, today: string, rule = false): Promise<string> {
     const i = cite.lastIndexOf(' ');
     const rows = await select<{ content: string }>('lawbot_chunks', {
         select: 'chunk_id,content', 'metadata->>law_title': `eq.${cite.slice(0, i)}`, 'metadata->>article': `eq.${cite.slice(i + 1)}`,
-        'metadata->>document_type': 'eq.law', effective_from: `lte.${today}`,
+        // 고시는 수치가 별표에 있다 — 그 조가 위임한 별표 조각까지 함께 가져온다
+        'metadata->>document_type': rule ? 'in.(admin_rule,attachment)' : 'eq.law', effective_from: `lte.${today}`,
         or: `(effective_to.is.null,effective_to.gt.${today})`, order: 'chunk_id',
     });
     return rows.map((r) => r.content).join('\n').slice(0, DIFF_CAP);
@@ -177,26 +186,37 @@ function citedOnly<T extends { title: string }>(sources: T[], answer: string): T
 async function askGuide(question: string, vec: string, today: string): Promise<Guide | null> {
     try {
         const part = guidePart(question);
-        const hits = (await rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_POOL }))
-            .filter((g) => g.similarity >= GUIDE_MIN && String(g.metadata.part ?? '').startsWith(part))
-            .slice(0, GUIDE_K);
-        if (!hits.length) return null;
+        const pool = (await rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_POOL }))
+            .filter((g) => g.similarity >= GUIDE_MIN && (isPub(g) || String(g.metadata.part ?? '').startsWith(part)));
+        if (!pool.length) return null;
+        // 한 번에 한 자료로만 답한다 — 가장 가까운 조각이 속한 자료(수검 가이드 또는 간행물 1종)
+        const gid = guideId(pool[0]);
+        const hits = pool.filter((g) => guideId(g) === gid).slice(0, GUIDE_K);
+        const pub = isPub(hits[0]);
+        const m0 = hits[0].metadata as Record<string, string>;
         const body = hits.map((g, i) => `[지침 ${i + 1}] ${guideTitle(g)}\n${g.content.slice(0, CAP)}`).join('\n\n---\n\n');
         const changed: Changed[] = [];
         for (const g of hits)
             for (const c of g.metadata.cites_changed ?? [])
                 if (!changed.some((x) => x.cite === c.cite)) changed.push(c);
         // 개정된 인용 조문의 현행 본문 — 차이 한 줄(※ 현행과 다른 점)을 위해서만 넘긴다
-        const amended = changed.filter((c) => c.amended).map((c) => c.cite).slice(0, DIFF_MAX);
-        const cur = (await Promise.all(amended.map(async (c) => [c, await currentArticle(c, today)] as const))).filter(([, t]) => t);
-        let prompt = SYS_GUIDE;
-        if (cur.length) prompt += `\n${SYS_GUIDE_DIFF}`;
+        const amended = changed.filter((c) => c.amended).slice(0, DIFF_MAX);
+        const cur = (await Promise.all(amended.map(async (c) => [c.cite, await currentArticle(c.cite, today, !!c.whole)] as const))).filter(([, t]) => t);
+        let prompt = pub
+            ? SYS_PUB.replace('{publisher}', m0.publisher ?? '').replace('{title}', m0.law_title ?? '').replace('{published}', m0.published_label ?? '')
+            : SYS_GUIDE;
+        if (cur.length) prompt += `\n${pub ? SYS_PUB_DIFF : SYS_GUIDE_DIFF}`;
         prompt += `\n\n[지침 자료]\n${body}`;
         if (cur.length) prompt += '\n\n[현행 조문]\n' + cur.map(([c, t]) => `[현행] ${c}\n${t}`).join('\n\n---\n\n');
         const answer = await generate(`${prompt}\n\n[질문]\n${question}`);
         // 모델이 관련 없다고 본 경우 — 빈 칸을 띄우지 않는다(_ask.py 와 같은 규칙)
         if (answer.includes('「지침 근거」 없음') || answer.slice(0, 40).includes('해당 내용이 없습니다')) return null;
-        return { answer, changed, sources: citedOnly(hits.map((g) => ({ title: guideTitle(g), content: g.content })), answer) };
+        return {
+            answer, changed, sources: citedOnly(hits.map((g) => ({ title: guideTitle(g), content: g.content })), answer),
+            label: pub ? (m0.short || m0.law_title || 'KINS 안내자료') : '수검 가이드',
+            sub: pub ? `KINS ${m0.published_label ?? ''} 배포` : 'KINS 2022년판',
+            published: pub ? (m0.published_label ?? '') : '2022년 10월',
+        };
     } catch (e) {
         console.error('[lawbot] 지침 답 실패', e);
         return null;
