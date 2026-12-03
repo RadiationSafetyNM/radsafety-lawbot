@@ -174,13 +174,15 @@ function guideChanged(cs: Changed[], g: Guide) {
     const tail = pub ? '아래 안내 내용이 기대는 조문입니다. 개정이 의심되므로 현행 조문을 확인하십시오.' : '아래 가이드 내용이 인용한 조문입니다. 현행 기준은 위 법령 답을 따르십시오.';
     return `<div class="chk"><p><strong>${head}</strong> — ${tail}</p>${rows}</div>`;
 }
+/** 근거 원문 표시용 — 수집본의 마크다운 기호(굵게 **, 이스케이프 \\.)를 걷어 낸다. 내용은 건드리지 않는다. */
+const plain = (t: string) => t.replace(/\*\*/g, '').replace(/\\([.()\-\[\]*_~])/g, '$1');
 function card(s: Src, upcoming: boolean) {
     const meta = upcoming
         ? `<span class="chg">${kdate(s.effectiveFrom)}부터 시행</span>`
         : s.effectiveTo ? `<span class="chg">${kdate(s.effectiveTo)}부터 바뀜</span>`
         : s.amended ? `<span class="chg">${kdate(s.amended.date)} ${esc(s.amended.kind)}</span>` : '';
     const link = !upcoming && s.amended ? `<p class="small"><a href="/amended#${esc(s.amended.anchor)}" target="_blank" rel="noopener">개정 전후 보기</a></p>` : '';
-    return `<details class="src"><summary>${esc(s.title)} <span class="meta">${meta}</span></summary>${link}<pre>${esc(s.content)}</pre></details>`;
+    return `<details class="src"><summary>${esc(s.title)} <span class="meta">${meta}</span></summary>${link}<pre>${esc(plain(s.content))}</pre></details>`;
 }
 /** 답의 「근거」 줄에 적힌 조문 가운데 최근 1년 안에 바뀐 것 — 답 바로 아래 한 줄로 알린다(요약하지 않고 전후 원문으로 보낸다). */
 function amendedNote(answer: string, sources: Src[]) {
@@ -221,7 +223,10 @@ $('f').addEventListener('submit', async (e) => {
         // 하루 한도가 가까울 때만 알린다(평소에는 숫자를 띄우지 않는다)
         $('leftnote').textContent = typeof d.left === 'number' && d.left <= 5 ? `오늘 남은 질문 ${d.left}회` : '';
         $('checks').innerHTML = checksBox(d.checks, !!d.guide);
-        $('answer').innerHTML = renderAnswer(d.answer) + amendedNote(d.answer, d.sources);
+        // 법령 답이 일부를 '확인되지 않습니다'로 남겼는데 안내자료 답이 있으면, 아래를 보라고 이어 준다(두 답이 어긋나 보이지 않게)
+        const seeGuide = d.guide && /확인되지 않습니다/.test(d.answer) && !/「근거」\s*없음/.test(d.answer)
+            ? '<p class="note">※ 법령 조문에서 확인되지 않는 부분은 아래 KINS 안내자료 답을 참고하십시오.</p>' : '';
+        $('answer').innerHTML = renderAnswer(d.answer) + seeGuide + amendedNote(d.answer, d.sources);
         last = { question, answer: d.answer, sources: d.sources, asOf: d.asOf };
         resetFb();
         $('pending').innerHTML = (d.pending ?? []).map(pendCard).join('');
@@ -232,7 +237,7 @@ $('f').addEventListener('submit', async (e) => {
             $('gsub').textContent = `(${g.sub ?? 'KINS 2022년판'})`;
             $('gchanged').innerHTML = guideChanged(g.changed, g);
             $('ganswer').innerHTML = renderAnswer(g.answer);
-            $('gsources').innerHTML = g.sources.map((s) => `<details class="src"><summary>${esc(s.title)}</summary><pre>${esc(s.content)}</pre></details>`).join('');
+            $('gsources').innerHTML = g.sources.map((s) => `<details class="src"><summary>${esc(s.title)}</summary><pre>${esc(plain(s.content))}</pre></details>`).join('');
         }
         // 법령 답이 근거를 못 찾았으면 검색된 조문은 답에 쓰이지 않은 것이다 — 펼쳐 두지 않고 한 줄로 접는다
         const unused = /「근거」\s*없음/.test(d.answer);
@@ -245,6 +250,9 @@ $('f').addEventListener('submit', async (e) => {
             : based.length && rest.length
               ? based.map((s: Src) => card(s, false)).join('') + fold(rest.length, '그 밖에 검색된 조문', rest.map((s: Src) => card(s, false)).join(''))
               : cards;
+        // 답에 넘긴 개정 부칙(시행일·경과조치) — 근거 조문 아래에 둔다
+        $('sources').innerHTML += (d.addenda ?? []).map((a: { title: string; content: string }) =>
+            `<details class="src"><summary>${esc(a.title)} <span class="meta"><span class="chg">개정 부칙</span></span></summary><pre>${esc(plain(a.content))}</pre></details>`).join('');
         $('upcoming').innerHTML = d.upcoming.map((s: Src) => card(s, true)).join('');
         $('upwrap').hidden = d.upcoming.length === 0;
         $('out').hidden = false;

@@ -3,8 +3,8 @@
 // 임베딩 규약(모델·taskType·차원·재정규화)이 어긋나면 에러 없이 검색 순위만 나빠진다.
 import { env } from './env';
 import { rpc, select } from './db';
-import { recentIndex, type Amend } from './amended';
-import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF, SYS_BASIS } from './prompt';
+import { recentIndex, type Amend, type Addendum } from './amended';
+import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF, SYS_BASIS, SYS_ADDENDA } from './prompt';
 import { pending, type Pending } from './tracker';
 import { expand } from './query';
 import { check, type Checks } from './verify';
@@ -60,6 +60,7 @@ export type Changed = { cite: string; amended: string | null; upcoming: string |
 export type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[];
     label: string; sub: string; published: string };
 export type Answer = { answer: string; asOf: string; sources: Source[]; upcoming: Source[]; pending: Pending[]; checks: Checks;
+    addenda: { title: string; content: string }[];
     guide: Guide | null };
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
@@ -112,7 +113,19 @@ async function embedQuery(q: string): Promise<number[]> {
     return v.map((x) => x / norm);
 }
 
-function buildPrompt(q: string, hits: Row[], up: Row[], asOf: string): string {
+/** 근거 조문 가운데 최근 개정된 것의 그 개정 부칙(시행일·경과조치) — 많아야 둘. _ask.py 의 recent_addenda() 와 같은 규칙. */
+const ADD_MAX = 2, ADD_CAP = 1500;
+function addendaFor(hits: Row[], recent: Map<string, Amend>, addenda: Map<string, Addendum>): Addendum[] {
+    const out: Addendum[] = [];
+    for (const h of hits) {
+        if (h.metadata.attachment_no) continue;
+        const a = addenda.get(recent.get(`${h.metadata.law_title} ${h.metadata.article}`)?.addendaKey ?? '');
+        if (a && !out.includes(a)) out.push(a);
+    }
+    return out.slice(0, ADD_MAX);
+}
+
+function buildPrompt(q: string, hits: Row[], up: Row[], asOf: string, adds: Addendum[] = []): string {
     const ctx = hits
         .map((h, i) => {
             const note = ` (시행 ${h.effective_from}${h.effective_to ? `, ${h.effective_to} 삭제 또는 개정 예정` : ''})`;
@@ -120,7 +133,7 @@ function buildPrompt(q: string, hits: Row[], up: Row[], asOf: string): string {
         })
         .join('\n\n---\n\n');
     const basisOf = hits.find((h) => h.basisOf)?.basisOf;
-    const sys = `${SYS}\n${SYS_UPCOMING}` + (basisOf ? `\n${SYS_BASIS.replace('{title}', basisOf)}` : '');
+    const sys = `${SYS}\n${SYS_UPCOMING}` + (basisOf ? `\n${SYS_BASIS.replace('{title}', basisOf)}` : '') + (adds.length ? `\n${SYS_ADDENDA}` : '');
     let p = `${sys}\n\n기준일: ${asOf}\n\n[근거 자료]\n${ctx}`;
     if (up.length)
         p +=
@@ -131,6 +144,8 @@ function buildPrompt(q: string, hits: Row[], up: Row[], asOf: string): string {
                         `[예정 ${i + 1}] ${title(u)} — ${kdate(u.effective_from)}부터 시행\n${u.content.slice(0, UP_CAP)}`,
                 )
                 .join('\n\n---\n\n');
+    if (adds.length)
+        p += '\n\n[개정 부칙]\n' + adds.map((a, i) => `[부칙 ${i + 1}] ${a.law_title} — ${a.effective} 시행 개정\n${a.text.slice(0, ADD_CAP)}`).join('\n\n---\n\n');
     return `${p}\n\n[질문]\n${q}`;
 }
 
@@ -292,14 +307,18 @@ export async function ask(question: string, asOf?: string): Promise<Answer> {
         : [];
     const recentP = recentIndex(when);                 // 최근 1년 개정 표(실패하면 빈 표)
     const guideP = askGuide(question, ghits, when);      // 법령 답과 나란히 만든다(기다리는 시간을 겹친다)
-    const answer = await generate(buildPrompt(question, hits, up, when));
-    const recent = await recentP;
+    const { recent, addenda } = await recentP;        // 캐시된 파일 읽기라 기다림이 짧다
+    const adds = addendaFor(hits, recent, addenda);
+    const answer = await generate(buildPrompt(question, hits, up, when, adds));
     return {
         guide: await guideP,                     // 지침 답(없으면 null) — 법령 답과 섞지 않는다
         answer, asOf: when, sources: hits.map((h) => toSource(h, recent)), upcoming: up.map((u) => toSource(u)),
+        addenda: adds.map((a) => ({ title: `${a.law_title} ${a.header}`, content: a.text })),   // 답에 넘긴 개정 부칙(근거 카드로 보인다)
         pending: pending(question, hits),   // 공포 전 동향 — 생성에는 넘기지 않았다
         // 검증 표시(전문가 보조용 — 막지 않고 경고만). _verify.py 와 같은 규칙.
-        checks: check(answer, hits.map((h) => ({ similarity: h.similarity ?? 0, title: title(h), content: h.content })),
+        checks: check(answer, [...hits.map((h) => ({ similarity: h.similarity ?? 0, title: title(h), content: h.content })),
+                          // 부칙을 근거로 든 답이 '검색 근거에 없는 인용'으로 잡히지 않게 한다
+                          ...adds.map((a) => ({ similarity: 0, title: `${a.law_title} 부칙 ${(a.text.match(/제\d+조/g) ?? []).join(' ')}`, content: a.text }))],
                       up.map((u) => u.content)),
     };
 }

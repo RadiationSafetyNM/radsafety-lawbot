@@ -19,13 +19,15 @@ const fold = (d: Seg[]) => d.filter((s, i) => s.t !== 'same' || d[i - 1]?.t !== 
 const parts = (s: Seg) => s.parts ?? [{ s: s.text, c: false }];
 const hot = (x: { s: string; c: boolean }) => x.c && !/^\s*<(개정|신설|본조신설|전문개정)[^>]*>\s*$/.test(x.s);
 const name = (e: AmendEntry) => `${e.law} ${e.article}${e.title ? `(${e.title})` : ''}`;
+/** 그 날짜에 시행된 개정들의 부칙(시행일·경과조치) — 법령마다 하나. */
+const addsOf = (es: AmendEntry[]) => [...new Set(es.map((e) => e.addendaKey).filter(Boolean))].map((k) => data!.addenda.get(k)).filter((a) => !!a);
 ---
 <Base title="최근 개정 — 의료 방사선안전">
     <nav class="top"><a href="/">질문하기</a><strong>최근 개정</strong><a href="/upcoming">개정 예정</a></nav>
     <h1>최근 개정 — 의료 방사선안전</h1>
     <p class="sub">
         최근 1년 동안 시행된 개정 가운데 방사선안전과 관련된 조문입니다. 붉은 줄은 바뀌기 전, 푸른 줄은 지금 조문입니다.
-        자동으로 대조한 것이라 오류가 있을 수 있습니다. 조문 본문만 견주며 부칙·별표·서식의 변경은 담지 않습니다. 정확한 내용은 법령 원문으로 확인해 주십시오.
+        자동으로 대조한 것이라 오류가 있을 수 있습니다. 조문 본문과 그 개정의 부칙을 보여 주며, 별표·서식의 변경은 담지 않습니다. 정확한 내용은 법령 원문으로 확인해 주십시오.
     </p>
     {error && <p class="err">불러오지 못했습니다 — {error}</p>}
     {data && <>
@@ -35,6 +37,10 @@ const name = (e: AmendEntry) => `${e.law} ${e.article}${e.title ? `(${e.title})`
             {es.map((e) => <details class="up" id={e.anchor}>
                 <summary>{name(e)} <span class={`tag ${e.kind === '개정' ? '' : 'hl'}`}>{e.kind}</span></summary>
                 <div class="diff">{fold(e.diff).map((s) => <p class={s.t}>{parts(s).map((x) => hot(x) ? <mark>{x.s}</mark> : x.s)}</p>)}</div>
+            </details>)}
+            {addsOf(es).map((a) => <details class="up add">
+                <summary>{a!.law_title} {a!.header} <span class="tag hl">부칙 — 시행일·경과조치</span></summary>
+                <div class="diff"><p class="same" style="color:inherit">{a!.text}</p></div>
             </details>)}
         </section>)}
         {data.other.length > 0 && <details class="more">
