@@ -45,6 +45,8 @@ export type Source = {
     effectiveFrom: string;
     effectiveTo: string | null;
     content: string;
+    /** 안내자료가 기대는 조문으로 보탠 근거(화면에서 이것만 펼쳐 두고 나머지는 접는다) */
+    basis?: boolean;
 };
 type GuideRow = { chunk_id: string; content: string; similarity: number;
     metadata: Record<string, unknown> & { cites_changed?: Changed[] } };
@@ -153,6 +155,7 @@ const toSource = (r: Row): Source => ({
     effectiveFrom: r.effective_from,
     effectiveTo: r.effective_to ?? null,
     content: r.content,
+    ...(r.basisOf ? { basis: true } : {}),
 });
 
 /** 지침 조각 제목. _ask.py 의 guide_title() 과 같은 규칙. */

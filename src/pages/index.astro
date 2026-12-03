@@ -96,7 +96,7 @@ h2 .sub { font-weight: 400; }
 </style>
 
 <script>
-type Src = { title: string; effectiveFrom: string; effectiveTo: string | null; content: string };
+type Src = { title: string; effectiveFrom: string; effectiveTo: string | null; content: string; basis?: boolean };
 type Pend = { title: string; law: string; current: string; proposed: string; status: string;
     expected_effective: string; confidence: string; timeline: { date: string; event: string }[]; sources: string[] };
 function pendCard(p: Pend) {
@@ -139,7 +139,8 @@ function renderAnswer(text: string) {
     return text.split(/\n{2,}|\n(?=※|「근거」|「지침 근거」)/).map((para) => {
         const t = para.trim();
         if (!t) return '';
-        const html = esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        const html = esc(t).replace(/^#{1,4}\s+(.+)$/gm, '<strong>$1</strong>')   // 소제목(#)은 굵은 글씨로
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
             .replace(/^(\s*)[*-] /gm, '$1• ');   // 목록 기호(* -)를 글머리표로
         const cls = t.startsWith('※') ? ' class="note"' : t.startsWith('「근거」') || t.startsWith('「지침 근거」') ? ' class="basis"' : '';
         return `<p${cls}>${html}</p>`;
@@ -160,7 +161,14 @@ type Changed = { cite: string; amended: string | null; upcoming: string | null; 
 type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[]; label?: string; sub?: string; published?: string };
 function guideChanged(cs: Changed[], g: Guide) {
     if (!cs.length) return '';
-    const rows = cs.map((c) => `<p>· ${esc(c.cite)}${c.gone ? ' — 현행 법령에 없음(삭제 또는 이동)' : ''}${c.amended ? ` — ${kdate(c.amended)} ${c.whole ? '고시 개정(이 조가 바뀌었는지는 확인 필요)' : '개정'}` : ''}${c.upcoming ? ` · ${kdate(c.upcoming)} 변경 예정` : ''}</p>`).join('');
+    // 같은 법령·같은 개정일의 조문은 한 줄로 묶는다(휴대폰에서 경고가 답을 밀어내지 않게)
+    const groups: { law: string; arts: string[]; c: Changed }[] = [];
+    for (const c of cs) {
+        const i = c.cite.lastIndexOf(' '), law = c.cite.slice(0, i), art = c.cite.slice(i + 1);
+        const g0 = groups.find((x) => x.law === law && x.c.amended === c.amended && x.c.upcoming === c.upcoming && !!x.c.whole === !!c.whole && !!x.c.gone === !!c.gone);
+        if (g0) g0.arts.push(art); else groups.push({ law, arts: [art], c });
+    }
+    const rows = groups.map(({ law, arts, c }) => `<p>· ${esc(law)} ${esc(arts.join('·'))}${c.gone ? ' — 현행 법령에 없음(삭제 또는 이동)' : ''}${c.amended ? ` — ${kdate(c.amended)} ${c.whole ? `고시 개정(${arts.length > 1 ? '어느 조가' : '이 조가'} 바뀌었는지는 확인 필요)` : '개정'}` : ''}${c.upcoming ? ` · ${kdate(c.upcoming)} 변경 예정` : ''}</p>`).join('');
     const label = g.label ?? '수검 가이드', pub = label !== '수검 가이드';
     const head = pub ? `${esc(label)} 배포(${esc(g.published ?? '')}) 뒤 개정된 근거 조문` : `가이드 발간(${esc(g.published ?? '2022년 10월')}) 뒤 바뀐 조문`;
     const tail = pub ? '아래 안내 내용이 기대는 조문입니다. 개정이 의심되므로 현행 조문을 확인하십시오.' : '아래 가이드 내용이 인용한 조문입니다. 현행 기준은 위 법령 답을 따르십시오.';
@@ -208,9 +216,14 @@ $('f').addEventListener('submit', async (e) => {
         // 법령 답이 근거를 못 찾았으면 검색된 조문은 답에 쓰이지 않은 것이다 — 펼쳐 두지 않고 한 줄로 접는다
         const unused = /「근거」\s*없음/.test(d.answer);
         const cards = d.sources.map((s: Src) => card(s, false)).join('');
+        // 안내자료의 근거 조문이 있으면 그것만 펼쳐 두고, 질문 낱말로 검색된 나머지는 접는다
+        const based = d.sources.filter((s: Src) => s.basis), rest = d.sources.filter((s: Src) => !s.basis);
+        const fold = (n: number, note: string, inner: string) => `<details class="src"><summary>${note} ${n}건</summary>${inner}</details>`;
         $('sources').innerHTML = unused && cards
             ? `<details class="src"><summary>검색된 조문 ${d.sources.length}건 <span class="meta">답에 쓰이지 않음</span></summary>${cards}</details>`
-            : cards;
+            : based.length && rest.length
+              ? based.map((s: Src) => card(s, false)).join('') + fold(rest.length, '그 밖에 검색된 조문', rest.map((s: Src) => card(s, false)).join(''))
+              : cards;
         $('upcoming').innerHTML = d.upcoming.map((s: Src) => card(s, true)).join('');
         $('upwrap').hidden = d.upcoming.length === 0;
         $('out').hidden = false;
