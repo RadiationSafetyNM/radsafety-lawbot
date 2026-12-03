@@ -7,7 +7,7 @@ const today = todayKST();
 const member = sessionMember(Astro.cookies.get(COOKIE_M)?.value);
 ---
 <Base>
-    <nav class="top"><strong>질문하기</strong><a href="/upcoming">개정 예정</a></nav>
+    <nav class="top"><strong>질문하기</strong><a href="/amended">최근 개정</a><a href="/upcoming">개정 예정</a></nav>
     <h1>방사선안전 법령 질의</h1>
     <p class="sub">
         오늘 시행 중인 법령으로 답합니다. 바뀔 예정인 조문은 날짜와 함께 알려 드립니다.
@@ -96,7 +96,7 @@ h2 .sub { font-weight: 400; }
 </style>
 
 <script>
-type Src = { title: string; effectiveFrom: string; effectiveTo: string | null; content: string; basis?: boolean };
+type Src = { title: string; effectiveFrom: string; effectiveTo: string | null; content: string; basis?: boolean; amended?: { date: string; kind: string; anchor: string } };
 type Pend = { title: string; law: string; current: string; proposed: string; status: string;
     expected_effective: string; confidence: string; timeline: { date: string; event: string }[]; sources: string[] };
 function pendCard(p: Pend) {
@@ -177,8 +177,23 @@ function guideChanged(cs: Changed[], g: Guide) {
 function card(s: Src, upcoming: boolean) {
     const meta = upcoming
         ? `<span class="chg">${kdate(s.effectiveFrom)}부터 시행</span>`
-        : s.effectiveTo ? `<span class="chg">${kdate(s.effectiveTo)}부터 바뀜</span>` : '';
-    return `<details class="src"><summary>${esc(s.title)} <span class="meta">${meta}</span></summary><pre>${esc(s.content)}</pre></details>`;
+        : s.effectiveTo ? `<span class="chg">${kdate(s.effectiveTo)}부터 바뀜</span>`
+        : s.amended ? `<span class="chg">${kdate(s.amended.date)} ${esc(s.amended.kind)}</span>` : '';
+    const link = !upcoming && s.amended ? `<p class="small"><a href="/amended#${esc(s.amended.anchor)}" target="_blank" rel="noopener">개정 전후 보기</a></p>` : '';
+    return `<details class="src"><summary>${esc(s.title)} <span class="meta">${meta}</span></summary>${link}<pre>${esc(s.content)}</pre></details>`;
+}
+/** 답의 「근거」 줄에 적힌 조문 가운데 최근 1년 안에 바뀐 것 — 답 바로 아래 한 줄로 알린다(요약하지 않고 전후 원문으로 보낸다). */
+function amendedNote(answer: string, sources: Src[]) {
+    const line = answer.split('\n').filter((l) => l.trim().startsWith('「근거」')).join(' ');
+    const seen = new Set<string>(), rows: string[] = [];
+    for (const s of sources) {
+        if (!s.amended || seen.has(s.amended.anchor)) continue;
+        const m = /^(.+?) (제\d+조(?:의\d+)?)/.exec(s.title);
+        if (!m || !line.includes(m[2]) || !line.includes(m[1])) continue;      // 답이 실제로 근거로 든 조문만
+        seen.add(s.amended.anchor);
+        rows.push(`${esc(m[1])} ${esc(m[2])} — ${kdate(s.amended.date)} ${esc(s.amended.kind)} · <a href="/amended#${esc(s.amended.anchor)}" target="_blank" rel="noopener">개정 전후 보기</a>`);
+    }
+    return rows.length ? `<div class="chk"><p><strong>최근 1년 안에 바뀐 근거 조문</strong></p>${rows.map((r) => `<p>· ${r}</p>`).join('')}</div>` : '';
 }
 
 $('f').addEventListener('submit', async (e) => {
@@ -200,7 +215,7 @@ $('f').addEventListener('submit', async (e) => {
         // 하루 한도가 가까울 때만 알린다(평소에는 숫자를 띄우지 않는다)
         $('leftnote').textContent = typeof d.left === 'number' && d.left <= 5 ? `오늘 남은 질문 ${d.left}회` : '';
         $('checks').innerHTML = checksBox(d.checks, !!d.guide);
-        $('answer').innerHTML = renderAnswer(d.answer);
+        $('answer').innerHTML = renderAnswer(d.answer) + amendedNote(d.answer, d.sources);
         last = { question, answer: d.answer, sources: d.sources, asOf: d.asOf };
         resetFb();
         $('pending').innerHTML = (d.pending ?? []).map(pendCard).join('');

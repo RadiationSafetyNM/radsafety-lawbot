@@ -32,7 +32,7 @@ const parts = (s: Seg) => s.parts ?? [{ s: s.text, c: false }];
 const hot = (x: { s: string; c: boolean }) => x.c && !/^\s*<(개정|신설|본조신설|전문개정)[^>]*>\s*$/.test(x.s);
 ---
 <Base title="개정 예정 — 의료 방사선안전">
-    <nav class="top"><a href="/">질문하기</a><strong>개정 예정</strong></nav>
+    <nav class="top"><a href="/">질문하기</a><a href="/amended">최근 개정</a><strong>개정 예정</strong></nav>
     <h1>개정 예정 — 의료 방사선안전</h1>
     <p class="sub">
         공포되어 시행을 기다리는 조문 가운데 의료기관의 방사선안전과 관련된 것만 골랐습니다.

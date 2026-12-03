@@ -3,6 +3,7 @@
 // 임베딩 규약(모델·taskType·차원·재정규화)이 어긋나면 에러 없이 검색 순위만 나빠진다.
 import { env } from './env';
 import { rpc, select } from './db';
+import { recentIndex, type Amend } from './amended';
 import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF, SYS_BASIS } from './prompt';
 import { pending, type Pending } from './tracker';
 import { expand } from './query';
@@ -47,6 +48,8 @@ export type Source = {
     content: string;
     /** 안내자료가 기대는 조문으로 보탠 근거(화면에서 이것만 펼쳐 두고 나머지는 접는다) */
     basis?: boolean;
+    /** 이 조문이 최근 1년 안에 바뀌었으면 그 개정(시행일·종류·전후 비교 위치) */
+    amended?: { date: string; kind: string; anchor: string };
 };
 type GuideRow = { chunk_id: string; content: string; similarity: number;
     metadata: Record<string, unknown> & { cites_changed?: Changed[] } };
@@ -150,13 +153,21 @@ async function generate(prompt: string): Promise<string> {
     return txt;
 }
 
-const toSource = (r: Row): Source => ({
+const toSource = (r: Row, recent?: Map<string, Amend>): Source => ({
     title: title(r),
     effectiveFrom: r.effective_from,
     effectiveTo: r.effective_to ?? null,
     content: r.content,
     ...(r.basisOf ? { basis: true } : {}),
+    ...amendOf(r, recent),
 });
+
+/** 조문 조각(별표 제외)이 최근 개정 표에 있으면 근거 카드에 싣는다. */
+function amendOf(r: Row, recent?: Map<string, Amend>): { amended?: { date: string; kind: string; anchor: string } } {
+    if (!recent || r.metadata.attachment_no) return {};
+    const a = recent.get(`${r.metadata.law_title} ${r.metadata.article}`);
+    return a ? { amended: { date: a.date, kind: a.kind, anchor: a.anchor } } : {};
+}
 
 /** 지침 조각 제목. _ask.py 의 guide_title() 과 같은 규칙. */
 const guideId = (g: GuideRow) => String(g.metadata.guide_id ?? 'kins2022');
@@ -278,11 +289,13 @@ export async function ask(question: string, asOf?: string): Promise<Answer> {
     const up = hits.length
         ? (await rpc<Row[]>('lawbot_upcoming', { chunk_ids: hits.map((h) => h.chunk_id), as_of: when })).slice(0, UP_MAX)
         : [];
+    const recentP = recentIndex(when);                 // 최근 1년 개정 표(실패하면 빈 표)
     const guideP = askGuide(question, ghits, when);      // 법령 답과 나란히 만든다(기다리는 시간을 겹친다)
     const answer = await generate(buildPrompt(question, hits, up, when));
+    const recent = await recentP;
     return {
         guide: await guideP,                     // 지침 답(없으면 null) — 법령 답과 섞지 않는다
-        answer, asOf: when, sources: hits.map(toSource), upcoming: up.map(toSource),
+        answer, asOf: when, sources: hits.map((h) => toSource(h, recent)), upcoming: up.map((u) => toSource(u)),
         pending: pending(question, hits),   // 공포 전 동향 — 생성에는 넘기지 않았다
         // 검증 표시(전문가 보조용 — 막지 않고 경고만). _verify.py 와 같은 규칙.
         checks: check(answer, hits.map((h) => ({ similarity: h.similarity ?? 0, title: title(h), content: h.content })),

@@ -37,6 +37,13 @@ function lines(rows: Row[]): string[] {
         .filter((l) => l.trim() && !/^「.+」\s/.test(l.trim()) && !l.startsWith('#'));   // 청크 머리줄·장 제목 제외
 }
 
+/** 조문 두 판(글 전체)을 줄 단위로 견준다 — '최근 개정' 화면(amended.ts)이 쓴다. */
+export function textDiff(before: string, after: string): Seg[] {
+    const ls = (t: string) => t.split('\n').map(clean).filter((l) => l.trim() && !l.startsWith('#'));
+    return diff(ls(before), ls(after));
+}
+export const RAD_KW = KW, RAD_LAW_KW = LAW_KW;
+
 /** 줄 단위 LCS 비교. 조문 하나라 수백 줄을 넘지 않는다. */
 function diff(a: string[], b: string[]): Seg[] {
     const na = a.map(norm), nb = b.map(norm), n = a.length, m = b.length;
