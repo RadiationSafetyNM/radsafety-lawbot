@@ -146,10 +146,11 @@ function renderAnswer(text: string) {
     }).join('');
 }
 type Checks = { strength: 'ok' | 'weak' | 'off'; top: number; unsupportedNumbers: string[]; uncitedRefs: string[] };
-function checksBox(c: Checks | undefined) {
+function checksBox(c: Checks | undefined, hasGuide = false) {
     if (!c) return '';
     const lines: string[] = [];
-    if (c.strength === 'off') lines.push('관련 조문을 찾지 못했습니다 — 이 서비스가 다루는 방사선안전 법령 범위 밖의 질문일 수 있습니다.');
+    if (c.strength === 'off' && hasGuide) lines.push('법령 조문에서는 직접 답을 찾지 못했습니다 — 아래 KINS 안내자료를 참고하십시오.');
+    else if (c.strength === 'off') lines.push('관련 조문을 찾지 못했습니다 — 이 서비스가 다루는 방사선안전 법령 범위 밖의 질문일 수 있습니다.');
     else if (c.strength === 'weak') lines.push('근거가 약할 수 있습니다 — 아래 근거 조문이 질문과 맞는지 직접 확인하십시오.');
     if (c.unsupportedNumbers.length) lines.push(`근거 조문 원문에서 확인되지 않은 수치: <strong>${c.unsupportedNumbers.map(esc).join(', ')}</strong> — 원문과 대조하십시오.`);
     if (c.uncitedRefs.length) lines.push(`「근거」에 적힌 ${c.uncitedRefs.map(esc).join(', ')} 는 검색된 조문에 없습니다 — 해당 조문을 직접 확인하십시오.`);
@@ -190,7 +191,7 @@ $('f').addEventListener('submit', async (e) => {
         $('asofnote').textContent = d.asOf === asof.dataset.today ? '' : `기준일 ${kdate(d.asOf)} 로 답한 결과입니다.`;
         // 하루 한도가 가까울 때만 알린다(평소에는 숫자를 띄우지 않는다)
         $('leftnote').textContent = typeof d.left === 'number' && d.left <= 5 ? `오늘 남은 질문 ${d.left}회` : '';
-        $('checks').innerHTML = checksBox(d.checks);
+        $('checks').innerHTML = checksBox(d.checks, !!d.guide);
         $('answer').innerHTML = renderAnswer(d.answer);
         last = { question, answer: d.answer, sources: d.sources, asOf: d.asOf };
         resetFb();
@@ -204,7 +205,12 @@ $('f').addEventListener('submit', async (e) => {
             $('ganswer').innerHTML = renderAnswer(g.answer);
             $('gsources').innerHTML = g.sources.map((s) => `<details class="src"><summary>${esc(s.title)}</summary><pre>${esc(s.content)}</pre></details>`).join('');
         }
-        $('sources').innerHTML = d.sources.map((s: Src) => card(s, false)).join('');
+        // 법령 답이 근거를 못 찾았으면 검색된 조문은 답에 쓰이지 않은 것이다 — 펼쳐 두지 않고 한 줄로 접는다
+        const unused = /「근거」\s*없음/.test(d.answer);
+        const cards = d.sources.map((s: Src) => card(s, false)).join('');
+        $('sources').innerHTML = unused && cards
+            ? `<details class="src"><summary>검색된 조문 ${d.sources.length}건 <span class="meta">답에 쓰이지 않음</span></summary>${cards}</details>`
+            : cards;
         $('upcoming').innerHTML = d.upcoming.map((s: Src) => card(s, true)).join('');
         $('upwrap').hidden = d.upcoming.length === 0;
         $('out').hidden = false;

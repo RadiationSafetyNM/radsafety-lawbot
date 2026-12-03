@@ -3,7 +3,7 @@
 // 임베딩 규약(모델·taskType·차원·재정규화)이 어긋나면 에러 없이 검색 순위만 나빠진다.
 import { env } from './env';
 import { rpc, select } from './db';
-import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF } from './prompt';
+import { SYS, SYS_UPCOMING, SYS_GUIDE, SYS_GUIDE_DIFF, SYS_PUB, SYS_PUB_DIFF, SYS_BASIS } from './prompt';
 import { pending, type Pending } from './tracker';
 import { expand } from './query';
 import { check, type Checks } from './verify';
@@ -36,6 +36,8 @@ type Row = {
     effective_from: string;
     effective_to?: string | null;
     similarity?: number;
+    /** 간행물이 기대는 조문으로 보탠 조각이면 그 간행물 제목(프롬프트의 〔안내자료 근거〕 표시용) */
+    basisOf?: string;
 };
 
 export type Source = {
@@ -109,10 +111,12 @@ function buildPrompt(q: string, hits: Row[], up: Row[], asOf: string): string {
     const ctx = hits
         .map((h, i) => {
             const note = ` (시행 ${h.effective_from}${h.effective_to ? `, ${h.effective_to} 삭제 또는 개정 예정` : ''})`;
-            return `[자료 ${i + 1}] ${title(h)}${note}\n${h.content.slice(0, CAP)}`;
+            return `[자료 ${i + 1}] ${title(h)}${h.basisOf ? ' 〔안내자료 근거〕' : ''}${note}\n${h.content.slice(0, CAP)}`;
         })
         .join('\n\n---\n\n');
-    let p = `${SYS}\n${SYS_UPCOMING}\n\n기준일: ${asOf}\n\n[근거 자료]\n${ctx}`;
+    const basisOf = hits.find((h) => h.basisOf)?.basisOf;
+    const sys = `${SYS}\n${SYS_UPCOMING}` + (basisOf ? `\n${SYS_BASIS.replace('{title}', basisOf)}` : '');
+    let p = `${sys}\n\n기준일: ${asOf}\n\n[근거 자료]\n${ctx}`;
     if (up.length)
         p +=
             '\n\n[시행예정 자료]\n' +
@@ -183,15 +187,50 @@ function citedOnly<T extends { title: string }>(sources: T[], answer: string): T
 }
 
 /** 지침 답. 관련 조각이 없으면 null(둘째 칸을 띄우지 않는다). 법령 답과 독립이며, 실패해도 법령 답은 나간다. */
-async function askGuide(question: string, vec: string, today: string): Promise<Guide | null> {
+/** 지침 검색(생성 전). 한 번에 한 자료로만 답한다 — 가장 가까운 조각이 속한 자료(수검 가이드 또는 간행물 1종). */
+async function guideHits(question: string, vec: string): Promise<GuideRow[]> {
     try {
         const part = guidePart(question);
         const pool = (await rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_POOL }))
             .filter((g) => g.similarity >= GUIDE_MIN && (isPub(g) || String(g.metadata.part ?? '').startsWith(part)));
-        if (!pool.length) return null;
-        // 한 번에 한 자료로만 답한다 — 가장 가까운 조각이 속한 자료(수검 가이드 또는 간행물 1종)
+        if (!pool.length) return [];
         const gid = guideId(pool[0]);
-        const hits = pool.filter((g) => guideId(g) === gid).slice(0, GUIDE_K);
+        return pool.filter((g) => guideId(g) === gid).slice(0, GUIDE_K);
+    } catch (e) {
+        console.error('[lawbot] 지침 검색 실패', e);
+        return [];
+    }
+}
+
+/** 간행물이 기대는 조문(meta.json basis)의 기준일 현행 조각 — 법령 답의 근거 자료에 보탠다.
+ *  간행물의 낱말(폐칼럼·제너레이터 등)은 조문에 없어 질문만으로는 그 조문이 검색되지 않는다.
+ *  질문과의 관련성은 간행물 조각이 맞았다는 사실로 세운다 — 그래서 유사도는 그 조각의 값을 물려준다. */
+const BASIS_MAX = 6;
+async function basisRows(hits: GuideRow[], today: string): Promise<Row[]> {
+    if (!hits.length || !isPub(hits[0])) return [];
+    try {
+        const cites = ((hits[0].metadata.basis ?? []) as { cite: string }[]).map((b) => b.cite);
+        const out: Row[] = [];
+        for (const cite of cites) {
+            const i = cite.lastIndexOf(' ');
+            const rows = await select<Row>('lawbot_chunks', {
+                select: 'chunk_id,content,metadata,effective_from,effective_to',
+                'metadata->>law_title': `eq.${cite.slice(0, i)}`, 'metadata->>article': `eq.${cite.slice(i + 1)}`,
+                'metadata->>document_type': 'in.(law,admin_rule)', effective_from: `lte.${today}`,
+                or: `(effective_to.is.null,effective_to.gt.${today})`, order: 'chunk_id',
+            });
+            out.push(...rows.map((r) => ({ ...r, similarity: hits[0].similarity, basisOf: String(hits[0].metadata.law_title ?? '') })));
+        }
+        return out.slice(0, BASIS_MAX);
+    } catch (e) {
+        console.error('[lawbot] 지침 근거 조문 조회 실패', e);
+        return [];
+    }
+}
+
+async function askGuide(question: string, hits: GuideRow[], today: string): Promise<Guide | null> {
+    try {
+        if (!hits.length) return null;
         const pub = isPub(hits[0]);
         const m0 = hits[0].metadata as Record<string, string>;
         const body = hits.map((g, i) => `[지침 ${i + 1}] ${guideTitle(g)}\n${g.content.slice(0, CAP)}`).join('\n\n---\n\n');
@@ -226,11 +265,17 @@ async function askGuide(question: string, vec: string, today: string): Promise<G
 export async function ask(question: string, asOf?: string): Promise<Answer> {
     const when = asOf ?? todayKST();
     const vec = '[' + (await embedQuery(expand(question))).map((x) => x.toFixed(7)).join(',') + ']'; // 검색에만 용어 병기
-    const hits = await rpc<Row[]>('lawbot_match', { query_embedding: vec, match_count: TOPK, as_of: when });
+    const [found, ghits] = await Promise.all([
+        rpc<Row[]>('lawbot_match', { query_embedding: vec, match_count: TOPK, as_of: when }),
+        guideHits(question, vec),
+    ]);
+    // 간행물이 맞았으면 그 간행물이 기대는 조문을 근거 자료 앞에 둔다(수검 가이드에는 적용하지 않는다)
+    const basis = await basisRows(ghits, when);
+    const hits = [...basis, ...found.filter((h) => !basis.some((b) => b.chunk_id === h.chunk_id))];
     const up = hits.length
         ? (await rpc<Row[]>('lawbot_upcoming', { chunk_ids: hits.map((h) => h.chunk_id), as_of: when })).slice(0, UP_MAX)
         : [];
-    const guideP = askGuide(question, vec, when);      // 법령 답과 나란히 만든다(기다리는 시간을 겹친다)
+    const guideP = askGuide(question, ghits, when);      // 법령 답과 나란히 만든다(기다리는 시간을 겹친다)
     const answer = await generate(buildPrompt(question, hits, up, when));
     return {
         guide: await guideP,                     // 지침 답(없으면 null) — 법령 답과 섞지 않는다
