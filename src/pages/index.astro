@@ -196,6 +196,12 @@ function amendedNote(answer: string, sources: Src[]) {
     return rows.length ? `<div class="chk"><p><strong>최근 1년 안에 바뀐 근거 조문</strong></p>${rows.map((r) => `<p>· ${r}</p>`).join('')}</div>` : '';
 }
 
+// 주소의 ?q= 로 질문을 미리 채운다(알림·안내 글에서 넘어올 때). 자동으로 보내지는 않는다 — 하루 질문 횟수를 뜻하지 않게 쓰지 않도록.
+{
+    const q0 = new URLSearchParams(location.search).get('q')?.trim().slice(0, 500);
+    if (q0) { const ta = $('q') as HTMLTextAreaElement; ta.value = q0; ta.focus(); }
+}
+
 $('f').addEventListener('submit', async (e) => {
     e.preventDefault();
     const go = $('go') as HTMLButtonElement, asof = $('asof') as HTMLInputElement;

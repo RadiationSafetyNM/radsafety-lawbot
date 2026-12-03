@@ -259,6 +259,7 @@ async function askGuide(question: string, hits: GuideRow[], today: string): Prom
             ? SYS_PUB.replace('{publisher}', m0.publisher ?? '').replace('{title}', m0.law_title ?? '').replace('{published}', m0.published_label ?? '')
             : SYS_GUIDE;
         if (cur.length) prompt += `\n${pub ? SYS_PUB_DIFF : SYS_GUIDE_DIFF}`;
+        if (pub) prompt += `\n\n기준일: ${today}`;      // 기한이 있는 경과 조치를 오늘과 견주게 한다
         prompt += `\n\n[지침 자료]\n${body}`;
         if (cur.length) prompt += '\n\n[현행 조문]\n' + cur.map(([c, t]) => `[현행] ${c}\n${t}`).join('\n\n---\n\n');
         const answer = await generate(`${prompt}\n\n[질문]\n${question}`);
