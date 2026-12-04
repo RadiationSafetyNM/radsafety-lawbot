@@ -45,6 +45,10 @@ const member = sessionMember(Astro.cookies.get(COOKIE_M)?.value);
             <div class="card guide"><div id="ganswer"></div></div>
             <div id="gsources"></div>
         </div>
+        <div id="prep" hidden>
+            <h2>관련 수검 준비 항목 <span class="sub">(RadSafety 수검 준비 목록 · 원문 그대로)</span></h2>
+            <div id="prepcards"></div>
+        </div>
         <h2>근거 조문 <span class="sub">(기준일에 시행 중)</span></h2>
         <div id="sources"></div>
         <div id="upwrap" hidden>
@@ -86,6 +90,14 @@ h2 .sub { font-weight: 400; }
 :global(.pend p) { margin: 4px 0; }
 :global(.pend .small) { color: var(--sub); font-size: .85rem; }
 :global(.pend a) { color: var(--accent); }
+:global(.prep h3) { margin: 0 0 6px; font-size: 1rem; }
+:global(.prep ul) { margin: 4px 0 8px; padding-left: 1.2rem; }
+:global(.prep .case) { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+:global(.prep .case p) { margin: 4px 0; }
+:global(.prep .tag) { display: inline-block; font-size: .78rem; font-weight: 700; color: var(--note-ink); background: var(--note-bg);
+    border-radius: 4px; padding: 1px 6px; margin-right: 4px; }
+:global(.prep .small) { color: var(--sub); font-size: .85rem; }
+:global(.prep a) { color: var(--accent); }
 :global(details.src) { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
     padding: 10px 14px; margin-bottom: 8px; }
 :global(details.src summary) { cursor: pointer; font-weight: 600; }
@@ -111,6 +123,24 @@ function pendCard(p: Pend) {
 }
 const $ = (id: string) => document.getElementById(id)!;
 let last: { question: string; answer: string; sources: Src[]; asOf: string } | null = null;
+type PrepCase = { id: string; kind: string; year: number; title: string; text: string; basis: string; lesson: string;
+    changed: Changed[]; source: string; published: string };
+type Prep = { slug: string; title: string; url: string; docs: string[]; cases: PrepCase[] };
+/** 관련 수검 준비 항목 — AI 가 쓴 글이 아니라 앱의 목록과 KINS 공지 원문이다. 사례는 참고이고 기준은 법령 답을 따른다. */
+function prepCard(p: Prep) {
+    const docs = p.docs.length ? `<p class="small">준비 서류</p><ul>${p.docs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
+    const cases = p.cases.map((c) => {
+        const chg = (c.changed ?? []).map((x) => `${esc(x.cite)}${x.amended ? ` ${kdate(x.amended)} 개정` : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
+        return `<div class="case"><p><span class="tag">${esc(String(c.year))}년도 정기검사 ${esc(c.kind)} 사례</span><strong>${esc(c.title)}</strong></p>
+            <p>${esc(c.text)}</p>${c.lesson ? `<p><strong>교훈</strong> ${esc(c.lesson)}</p>` : ''}
+            ${c.basis ? `<p class="small">관련근거: ${esc(c.basis)}</p>` : ''}
+            ${chg ? `<p class="small">※ 공지 배포 뒤 바뀌었거나 바뀔 예정인 근거 조문: ${chg} — 현행 조문을 확인하십시오.</p>` : ''}
+            <p class="small">출처: KINS ${esc(c.source)}(${kdate(c.published)}) · 다른 기관의 검사 결과이며 기준은 위 법령 답을 따릅니다.</p></div>`;
+    }).join('');
+    return `<div class="card prep"><h3>${esc(p.title)}</h3>${docs}${cases}
+        <p><a href="${esc(p.url).replace(/"/g, '&quot;')}" target="_blank" rel="noopener">앱에서 이 항목의 체크리스트 열기</a></p></div>`;
+}
+
 function resetFb() {
     $('fbopen').hidden = false; $('fbform').hidden = true; $('fbdone').hidden = true;
     ($('fbnote') as HTMLTextAreaElement).value = '';
@@ -239,6 +269,9 @@ $('f').addEventListener('submit', async (e) => {
             $('ganswer').innerHTML = renderAnswer(g.answer);
             $('gsources').innerHTML = g.sources.map((s) => `<details class="src"><summary>${esc(s.title)}</summary><pre>${esc(plain(s.content))}</pre></details>`).join('');
         }
+        const prep: Prep[] = d.prep ?? [];
+        $('prep').hidden = !prep.length;
+        $('prepcards').innerHTML = prep.map(prepCard).join('');
         // 법령 답이 근거를 못 찾았으면 검색된 조문은 답에 쓰이지 않은 것이다 — 펼쳐 두지 않고 한 줄로 접는다
         const unused = /「근거」\s*없음/.test(d.answer);
         const cards = d.sources.map((s: Src) => card(s, false)).join('');
