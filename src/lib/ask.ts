@@ -306,10 +306,15 @@ async function askGuide(question: string, hits: GuideRow[], today: string): Prom
  *  항목 조각은 짧은 목록이라 맞든 틀리든 0.62~0.69 에 몰린다. 그래서 항목은 높은 문턱으로 하나만 띄운다. */
 const PREP_CASE_MIN = 0.68;
 const PREP_ITEM_MIN = 0.72;
-const PREP_MAX = 2;
+const PREP_MAX = 2;       // 카드(항목) 수
+const PREP_CASES = 3;     // 사례 수
+// 사례가 27건으로 늘어난 뒤(2026-12-04 질문 10건 재측정): 둘째·셋째 사례는 첫째와 0.03 안쪽일 때만 —
+// 0.68 을 겨우 넘는 곁가지 사례(예: 대리자 질문의 '신규교육' 0.682)를 떨군다.
+const PREP_NEAR = 0.03;
 function prepCards(found: GuideRow[]): Prep[] {
     const rows = found.filter(isPrep);
-    const picked = [...rows.filter((g) => g.metadata.case_id && g.similarity >= PREP_CASE_MIN).slice(0, PREP_MAX),
+    const top = rows.find((g) => g.metadata.case_id)?.similarity ?? 0;
+    const picked = [...rows.filter((g) => g.metadata.case_id && g.similarity >= PREP_CASE_MIN && g.similarity >= top - PREP_NEAR).slice(0, PREP_CASES),
         ...rows.filter((g) => !g.metadata.case_id && g.similarity >= PREP_ITEM_MIN).slice(0, 1)]
         .sort((a, b) => b.similarity - a.similarity);
     const cards = new Map<string, Prep>();
