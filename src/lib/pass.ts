@@ -24,6 +24,17 @@ function read(kind: 'pass' | 'sess', token: string | undefined | null): string |
     return Number(m[1]) >= now() ? m[2] : null;
 }
 
+/** 입장권이 왜 안 맞는지 — 안내 문구를 가르기 위한 것(비밀값이나 서명은 드러내지 않는다).
+ *  expired: 서명은 맞는데 2분이 지났다(다시 누르면 된다) · mismatch: 서명이 안 맞는다(두 프로젝트의 비밀값이 다르다 — 운영자 조치)
+ *  closed: 이쪽에 비밀값이 없다 · malformed: 모양이 다르다 */
+export function passProblem(token: string | undefined | null): 'expired' | 'mismatch' | 'closed' | 'malformed' {
+    if (secret().length < 16) return 'closed';
+    const m = /^(\d{10})\.([0-9a-f]{16})\.([0-9a-f]{64})$/.exec(token ?? '');
+    if (!m) return 'malformed';
+    const a = Buffer.from(m[3]), b = Buffer.from(sign('pass', `${m[1]}.${m[2]}`));
+    return a.length === b.length && timingSafeEqual(a, b) ? 'expired' : 'mismatch';
+}
+
 /** 앱이 준 입장권을 확인한다. 맞으면 회원표지, 아니면 null. */
 export const passMember = (token: string | undefined | null) => read('pass', token);
 /** 세션 쿠키를 확인한다. 맞으면 회원표지, 아니면 null. */
