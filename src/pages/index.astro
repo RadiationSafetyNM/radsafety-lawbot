@@ -134,7 +134,7 @@ type Sos = { mngNo: string; title: string; published: string; category: string; 
     interpretation: string; refs: string; url: string; changed: Changed[] };
 /** 관련 규제해석 — RASIS 방사선규제해석 SOS 원문. 해석은 공개 당시 법령 기준이라, 관련 조문이 그 뒤 바뀌었으면 알린다. */
 function sosCard(s: Sos) {
-    const chg = (s.changed ?? []).map((x) => `${esc(x.cite)}${x.gone ? ' 현행 법령에 없음' : ''}${x.amended ? (x.whole ? ` ${kdate(x.amended)} 고시 개정` : ` ${kdate(x.amended)} 개정`) : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
+    const chg = (s.changed ?? []).map((x) => `${esc(x.cite)}${movedNote(x)}${x.gone ? ' 현행 법령에 없음' : ''}${x.moved && (x.amended || x.upcoming) ? ',' : ''}${x.amended ? (x.whole ? ` ${kdate(x.amended)} 고시 개정` : ` ${kdate(x.amended)} 개정`) : ''}${x.amended && x.upcoming ? ',' : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
     const body = [s.interpretation ? `■ 법령해석\n${s.interpretation}` : '', s.refs ? `■ 관련규정\n${s.refs}` : ''].filter(Boolean).join('\n\n');
     return `<div class="card prep"><h3>${esc(s.title)}</h3>
         <p class="small">관리번호 ${esc(s.mngNo)} · ${esc(s.category)} · ${s.published ? kdate(s.published) : ''} 공개</p>
@@ -148,7 +148,7 @@ function sosCard(s: Sos) {
 function prepCard(p: Prep) {
     const docs = p.docs.length ? `<p class="small">준비 서류</p><ul>${p.docs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
     const cases = p.cases.map((c) => {
-        const chg = (c.changed ?? []).map((x) => `${esc(x.cite)}${x.amended ? ` ${kdate(x.amended)} 개정` : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
+        const chg = (c.changed ?? []).map((x) => `${esc(x.cite)}${movedNote(x)}${x.moved && (x.amended || x.upcoming) ? ',' : ''}${x.amended ? ` ${kdate(x.amended)} 개정` : ''}${x.amended && x.upcoming ? ',' : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
         return `<div class="case"><p><span class="tag">${esc(String(c.year))}년도 정기검사 ${esc(c.kind)} 사례</span><strong>${esc(c.title)}</strong></p>
             <p>${esc(c.text)}</p>${c.lesson ? `<p><strong>교훈</strong> ${esc(c.lesson)}</p>` : ''}
             ${c.basis ? `<p class="small">관련근거: ${esc(c.basis)}</p>` : ''}
@@ -205,7 +205,9 @@ function checksBox(c: Checks | undefined, hasGuide = false) {
     if (c.uncitedRefs.length) lines.push(`「근거」에 적힌 ${c.uncitedRefs.map(esc).join(', ')} 는 검색된 조문에 없습니다 — 해당 조문을 직접 확인하십시오.`);
     return lines.length ? `<div class="chk"><p><strong>검증 표시</strong></p>${lines.map((l) => `<p>· ${l}</p>`).join('')}</div>` : '';
 }
-type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean };
+type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean; moved?: string; moved_title?: string };
+/** 조문 번호가 옮겨진 인용 — "제53조의2 → 현행 제53조의3(방사선안전관리자)로 번호가 바뀜" */
+const movedNote = (c: Changed) => (c.moved ? ` → 현행 ${esc(c.moved)}${c.moved_title ? `(${esc(c.moved_title)})` : ''}로 조문 번호가 바뀜` : '');
 type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[]; label?: string; sub?: string; published?: string };
 function guideChanged(cs: Changed[], g: Guide) {
     if (!cs.length) return '';
@@ -213,10 +215,10 @@ function guideChanged(cs: Changed[], g: Guide) {
     const groups: { law: string; arts: string[]; c: Changed }[] = [];
     for (const c of cs) {
         const i = c.cite.lastIndexOf(' '), law = c.cite.slice(0, i), art = c.cite.slice(i + 1);
-        const g0 = groups.find((x) => x.law === law && x.c.amended === c.amended && x.c.upcoming === c.upcoming && !!x.c.whole === !!c.whole && !!x.c.gone === !!c.gone);
+        const g0 = groups.find((x) => x.law === law && x.c.amended === c.amended && x.c.upcoming === c.upcoming && !!x.c.whole === !!c.whole && !!x.c.gone === !!c.gone && !x.c.moved && !c.moved);
         if (g0) g0.arts.push(art); else groups.push({ law, arts: [art], c });
     }
-    const rows = groups.map(({ law, arts, c }) => `<p>· ${esc(law)} ${esc(arts.join('·'))}${c.gone ? ' — 현행 법령에 없음(삭제 또는 이동)' : ''}${c.amended ? ` — ${kdate(c.amended)} ${c.whole ? `고시 개정(${arts.length > 1 ? '어느 조가' : '이 조가'} 바뀌었는지는 확인 필요)` : '개정'}` : ''}${c.upcoming ? ` · ${kdate(c.upcoming)} 변경 예정` : ''}</p>`).join('');
+    const rows = groups.map(({ law, arts, c }) => `<p>· ${esc(law)} ${esc(arts.join('·'))}${movedNote(c)}${c.gone ? ' — 현행 법령에 없음(삭제 또는 이동)' : ''}${c.amended ? ` — ${kdate(c.amended)} ${c.whole ? `고시 개정(${arts.length > 1 ? '어느 조가' : '이 조가'} 바뀌었는지는 확인 필요)` : '개정'}` : ''}${c.upcoming ? ` · ${kdate(c.upcoming)} 변경 예정` : ''}</p>`).join('');
     const label = g.label ?? '수검 가이드', pub = label !== '수검 가이드';
     const head = pub ? `${esc(label)} 배포(${esc(g.published ?? '')}) 뒤 개정된 근거 조문` : `가이드 발간(${esc(g.published ?? '2022년 10월')}) 뒤 바뀐 조문`;
     const tail = pub ? '아래 안내 내용이 기대는 조문입니다. 개정이 의심되므로 현행 조문을 확인하십시오.' : '아래 가이드 내용이 인용한 조문입니다. 현행 기준은 위 법령 답을 따르십시오.';

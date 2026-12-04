@@ -56,7 +56,12 @@ type GuideRow = { chunk_id: string; content: string; similarity: number;
     metadata: Record<string, unknown> & { cites_changed?: Changed[] } };
 /** 지침이 인용한 조문 중 발간(2022-10) 뒤 개정됐거나 바뀔 예정인 것. 인입 때 계산해 둔 값이다. */
 /** whole: 고시는 조 단위 개정 표시가 없다 — "고시가 개정됐다"까지만 안다(어느 조인지는 확인 필요). */
-export type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean };
+/** moved: 조문 번호가 옮겨졌다 — 자료가 적은 번호(cite)는 지금 다른 조문이고, 그 내용은 현행 moved(제목 moved_title)에 있다.
+ *  이때 amended·upcoming 은 옮겨 간 조문의 것이다. */
+export type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean;
+    moved?: string; moved_title?: string };
+/** 표시가 가리키는 현행 조문 — 번호가 옮겨졌으면 옮겨 간 곳. */
+const nowCite = (c: Changed) => (c.moved ? `${c.cite.slice(0, c.cite.lastIndexOf(' '))} ${c.moved}` : c.cite);
 /** label·sub·published: 칸 제목과 "발간 뒤 바뀐 조문" 문구에 쓴다(수검 가이드 / KINS 간행물). */
 export type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[];
     label: string; sub: string; published: string };
@@ -284,7 +289,7 @@ async function askGuide(question: string, hits: GuideRow[], today: string): Prom
                 if (!changed.some((x) => x.cite === c.cite)) changed.push(c);
         // 개정된 인용 조문의 현행 본문 — 차이 한 줄(※ 현행과 다른 점)을 위해서만 넘긴다
         const amended = changed.filter((c) => c.amended).slice(0, DIFF_MAX);
-        const cur = (await Promise.all(amended.map(async (c) => [c.cite, await currentArticle(c.cite, today, !!c.whole)] as const))).filter(([, t]) => t);
+        const cur = (await Promise.all(amended.map(async (c) => [nowCite(c), await currentArticle(nowCite(c), today, !!c.whole)] as const))).filter(([, t]) => t);
         let prompt = pub
             ? SYS_PUB.replace('{publisher}', m0.publisher ?? '').replace('{title}', m0.law_title ?? '').replace('{published}', m0.published_label ?? '')
             : SYS_GUIDE;
