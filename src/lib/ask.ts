@@ -57,9 +57,9 @@ type GuideRow = { chunk_id: string; content: string; similarity: number;
 /** 지침이 인용한 조문 중 발간(2022-10) 뒤 개정됐거나 바뀔 예정인 것. 인입 때 계산해 둔 값이다. */
 /** whole: 고시는 조 단위 개정 표시가 없다 — "고시가 개정됐다"까지만 안다(어느 조인지는 확인 필요). */
 /** moved: 조문 번호가 옮겨졌다 — 자료가 적은 번호(cite)는 지금 다른 조문이고, 그 내용은 현행 moved(제목 moved_title)에 있다.
- *  이때 amended·upcoming 은 옮겨 간 조문의 것이다. */
+ *  이때 amended·upcoming 은 옮겨 간 조문의 것이다. moved_date: 번호가 바뀐 개정의 시행일(이동표로 확인된 것만). */
 export type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean;
-    moved?: string; moved_title?: string };
+    moved?: string; moved_title?: string; moved_date?: string };
 /** 표시가 가리키는 현행 조문 — 번호가 옮겨졌으면 옮겨 간 곳. */
 const nowCite = (c: Changed) => (c.moved ? `${c.cite.slice(0, c.cite.lastIndexOf(' '))} ${c.moved}` : c.cite);
 /** label·sub·published: 칸 제목과 "발간 뒤 바뀐 조문" 문구에 쓴다(수검 가이드 / KINS 간행물). */

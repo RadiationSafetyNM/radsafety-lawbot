@@ -205,9 +205,9 @@ function checksBox(c: Checks | undefined, hasGuide = false) {
     if (c.uncitedRefs.length) lines.push(`「근거」에 적힌 ${c.uncitedRefs.map(esc).join(', ')} 는 검색된 조문에 없습니다 — 해당 조문을 직접 확인하십시오.`);
     return lines.length ? `<div class="chk"><p><strong>검증 표시</strong></p>${lines.map((l) => `<p>· ${l}</p>`).join('')}</div>` : '';
 }
-type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean; moved?: string; moved_title?: string };
+type Changed = { cite: string; amended: string | null; upcoming: string | null; gone?: boolean; whole?: boolean; moved?: string; moved_title?: string; moved_date?: string };
 /** 조문 번호가 옮겨진 인용 — "제53조의2 → 현행 제53조의3(방사선안전관리자)로 번호가 바뀜" */
-const movedNote = (c: Changed) => (c.moved ? ` → 현행 ${esc(c.moved)}${c.moved_title ? `(${esc(c.moved_title)})` : ''}로 조문 번호가 바뀜` : '');
+const movedNote = (c: Changed) => (c.moved ? ` → 현행 ${esc(c.moved)}${c.moved_title ? `(${esc(c.moved_title)})` : ''}로 조문 번호가 바뀜${c.moved_date ? `(${kdate(c.moved_date)} 시행 개정)` : ''}` : '');
 type Guide = { answer: string; sources: { title: string; content: string }[]; changed: Changed[]; label?: string; sub?: string; published?: string };
 function guideChanged(cs: Changed[], g: Guide) {
     if (!cs.length) return '';
