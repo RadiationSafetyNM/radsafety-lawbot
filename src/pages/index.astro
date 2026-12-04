@@ -45,6 +45,10 @@ const member = sessionMember(Astro.cookies.get(COOKIE_M)?.value);
             <div class="card guide"><div id="ganswer"></div></div>
             <div id="gsources"></div>
         </div>
+        <div id="sos" hidden>
+            <h2>관련 규제해석 <span class="sub">(원자력안전위원회 유권해석 · RASIS 방사선규제해석 SOS · 원문 그대로)</span></h2>
+            <div id="soscards"></div>
+        </div>
         <div id="prep" hidden>
             <h2>관련 수검 준비 항목 <span class="sub">(RadSafety 수검 준비 목록 · 원문 그대로)</span></h2>
             <div id="prepcards"></div>
@@ -126,6 +130,20 @@ let last: { question: string; answer: string; sources: Src[]; asOf: string } | n
 type PrepCase = { id: string; kind: string; year: number; title: string; text: string; basis: string; lesson: string;
     changed: Changed[]; source: string; published: string };
 type Prep = { slug: string; title: string; url: string; docs: string[]; cases: PrepCase[] };
+type Sos = { mngNo: string; title: string; published: string; category: string; summary: string;
+    interpretation: string; refs: string; url: string; changed: Changed[] };
+/** 관련 규제해석 — RASIS 방사선규제해석 SOS 원문. 해석은 공개 당시 법령 기준이라, 관련 조문이 그 뒤 바뀌었으면 알린다. */
+function sosCard(s: Sos) {
+    const chg = (s.changed ?? []).map((x) => `${esc(x.cite)}${x.gone ? ' 현행 법령에 없음' : ''}${x.amended ? (x.whole ? ` ${kdate(x.amended)} 고시 개정` : ` ${kdate(x.amended)} 개정`) : ''}${x.upcoming ? ` ${kdate(x.upcoming)} 변경 예정` : ''}`).join(' · ');
+    const body = [s.interpretation ? `■ 법령해석\n${s.interpretation}` : '', s.refs ? `■ 관련규정\n${s.refs}` : ''].filter(Boolean).join('\n\n');
+    return `<div class="card prep"><h3>${esc(s.title)}</h3>
+        <p class="small">관리번호 ${esc(s.mngNo)} · ${esc(s.category)} · ${s.published ? kdate(s.published) : ''} 공개</p>
+        ${s.summary ? `<p>${esc(s.summary)}</p>` : ''}
+        ${chg ? `<p class="small">※ 공개 뒤 바뀌었거나 바뀔 예정인 관련 조문: ${chg} — 해석은 공개 당시 법령 기준입니다. 현행 조문은 위 법령 답과 아래 근거 조문으로 확인하십시오.</p>` : ''}
+        ${body ? `<details class="src"><summary>해석 전문 보기</summary><pre>${esc(body)}</pre></details>` : ''}
+        <p><a href="${esc(s.url).replace(/"/g, '&quot;')}" target="_blank" rel="noopener">RASIS에서 보기</a> <span class="small">(관리번호 ${esc(s.mngNo)}로 검색)</span></p></div>`;
+}
+
 /** 관련 수검 준비 항목 — AI 가 쓴 글이 아니라 앱의 목록과 KINS 공지 원문이다. 사례는 참고이고 기준은 법령 답을 따른다. */
 function prepCard(p: Prep) {
     const docs = p.docs.length ? `<p class="small">준비 서류</p><ul>${p.docs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '';
@@ -269,6 +287,9 @@ $('f').addEventListener('submit', async (e) => {
             $('ganswer').innerHTML = renderAnswer(g.answer);
             $('gsources').innerHTML = g.sources.map((s) => `<details class="src"><summary>${esc(s.title)}</summary><pre>${esc(plain(s.content))}</pre></details>`).join('');
         }
+        const sos: Sos[] = d.sos ?? [];
+        $('sos').hidden = !sos.length;
+        $('soscards').innerHTML = sos.map(sosCard).join('');
         const prep: Prep[] = d.prep ?? [];
         $('prep').hidden = !prep.length;
         $('prepcards').innerHTML = prep.map(prepCard).join('');

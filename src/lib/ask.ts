@@ -65,9 +65,13 @@ export type PrepCase = { id: string; kind: string; year: number; title: string; 
     changed: Changed[]; source: string; published: string };
 /** 관련 수검 준비 항목 카드 — 회원 앱의 수검 준비 목록에서 온 원문. 생성하지 않는다. */
 export type Prep = { slug: string; title: string; url: string; docs: string[]; cases: PrepCase[] };
+/** 관련 규제해석 — RASIS 방사선규제해석 SOS(원자력안전위원회 유권해석 사례, KINS 공개) 원문. 생성하지 않는다.
+ *  changed: 본문·관련규정이 든 조문 중 공개일 뒤 바뀌었거나 바뀔 예정인 것(해석은 공개 당시 법령 기준). */
+export type Sos = { mngNo: string; title: string; published: string; category: string; summary: string;
+    interpretation: string; refs: string; url: string; changed: Changed[] };
 export type Answer = { answer: string; asOf: string; sources: Source[]; upcoming: Source[]; pending: Pending[]; checks: Checks;
     addenda: { title: string; content: string }[];
-    guide: Guide | null; prep: Prep[] };
+    guide: Guide | null; prep: Prep[]; sos: Sos[] };
 
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 
@@ -196,6 +200,8 @@ const guideId = (g: GuideRow) => String(g.metadata.guide_id ?? 'kins2022');
 const isPub = (g: GuideRow) => guideId(g) !== 'kins2022';
 /** 회원 앱의 수검 준비 항목 — 답을 만들지 않고 카드로만 보인다. */
 const isPrep = (g: GuideRow) => g.metadata.document_type === 'prep';
+/** 답으로 다시 쓰지 않고 원문 카드로만 보이는 자료(수검 준비 항목·규제해석 SOS) — 지침 답 검색에서 뺀다. */
+const isCard = (g: GuideRow) => g.metadata.document_type === 'prep' || g.metadata.document_type === 'sos';
 
 function guideTitle(g: GuideRow): string {
     const m = g.metadata as Record<string, string>;
@@ -229,7 +235,7 @@ async function guideHits(question: string, found: GuideRow[]): Promise<GuideRow[
     try {
         const part = guidePart(question);
         // 같은 표에 수검 준비 항목(document_type='prep', 카드로만 보이는 자료)이 함께 있다 — 넉넉히 받아 지침 조각만 남긴다
-        const pool = found.filter((g) => !isPrep(g)).slice(0, GUIDE_POOL)
+        const pool = found.filter((g) => !isCard(g)).slice(0, GUIDE_POOL)
             .filter((g) => g.similarity >= GUIDE_MIN && (isPub(g) || String(g.metadata.part ?? '').startsWith(part)));
         if (!pool.length) return [];
         const gid = guideId(pool[0]);
@@ -327,13 +333,39 @@ function prepCards(found: GuideRow[]): Prep[] {
     return [...cards.values()].slice(0, PREP_MAX);
 }
 
+/** 카드 자료 검색. 카드 전용 함수(radsafety-laws sql/003)가 DB 에 아직 없으면 null — 부르는 쪽이 대신할 길을 정한다. */
+async function cardRows(kind: 'prep' | 'sos', vec: string, count: number): Promise<GuideRow[] | null> {
+    try {
+        return await rpc<GuideRow[]>('lawbot_card_match', { query_embedding: vec, kind, match_count: count });
+    } catch {
+        return null;
+    }
+}
+
+/** 관련 규제해석 카드. 2026-12-04 질문 14건으로 잰 값: 꼭 맞는 글은 0.78 이상, 곁가지는 0.69~0.72 —
+ *  0.73 이상만, 둘째는 첫째와 0.03 안쪽일 때만 보인다(같은 주제의 이웃 해석). */
+const SOS_MIN = 0.73;
+const SOS_MAX = 2;
+function sosCards(rows: GuideRow[]): Sos[] {
+    const top = rows[0]?.similarity ?? 0;
+    return rows.filter((g) => g.similarity >= SOS_MIN && g.similarity >= top - PREP_NEAR).slice(0, SOS_MAX).map((g) => {
+        const m = g.metadata as Record<string, unknown>;
+        return { mngNo: String(m.mng_no ?? ''), title: String(m.title ?? ''), published: String(m.published ?? ''),
+            category: [m.category, ...((m.keywords as string[]) ?? [])].filter(Boolean).join(' · '),
+            summary: String(m.summary ?? ''), interpretation: String(m.interpretation ?? ''), refs: String(m.refs ?? ''),
+            url: String(m.url ?? ''), changed: (m.changed as Changed[]) ?? [] };
+    });
+}
+
 export async function ask(question: string, asOf?: string): Promise<Answer> {
     const when = asOf ?? todayKST();
     const vec = '[' + (await embedQuery(expand(question))).map((x) => x.toFixed(7)).join(',') + ']'; // 검색에만 용어 병기
-    const [found, gfound] = await Promise.all([
+    const [found, gfound, prepRows, sosRows] = await Promise.all([
         rpc<Row[]>('lawbot_match', { query_embedding: vec, match_count: TOPK, as_of: when }),
         rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_FETCH })
             .catch((e) => { console.error('[lawbot] 지침 검색 실패', e); return [] as GuideRow[]; }),
+        cardRows('prep', vec, 10),
+        cardRows('sos', vec, 4),
     ]);
     const ghits = await guideHits(question, gfound);
     // 간행물이 맞았으면 그 간행물이 기대는 조문을 근거 자료 앞에 둔다(수검 가이드에는 적용하지 않는다)
@@ -349,7 +381,9 @@ export async function ask(question: string, asOf?: string): Promise<Answer> {
     const answer = await generate(buildPrompt(question, hits, up, when, adds));
     return {
         guide: await guideP,                     // 지침 답(없으면 null) — 법령 답과 섞지 않는다
-        prep: prepCards(gfound),                 // 관련 수검 준비 항목(원문 카드 — 생성하지 않는다)
+        // 관련 수검 준비 항목·규제해석(원문 카드 — 생성하지 않는다). 카드 전용 함수가 없던 때의 DB 면 지침 검색 결과에 섞여 온 것을 쓴다.
+        prep: prepCards(prepRows ?? gfound),
+        sos: sosCards(sosRows ?? []),
         answer, asOf: when, sources: hits.map((h) => toSource(h, recent)), upcoming: up.map((u) => toSource(u)),
         addenda: adds.map((a) => ({ title: `${a.law_title} ${a.header}`, content: a.text })),   // 답에 넘긴 개정 부칙(근거 카드로 보인다)
         pending: pending(question, hits),   // 공포 전 동향 — 생성에는 넘기지 않았다
