@@ -315,7 +315,7 @@ async function askGuide(question: string, hits: GuideRow[], today: string): Prom
 /** 관련 수검 준비 항목 카드. 사례 조각(사례 하나)과 항목 조각(제목·준비 서류)의 문턱이 다르다 —
  *  2026-12-04 질문 15건으로 잰 값: 사례는 맞는 것이 0.69 이상·틀린 것이 0.65 이하로 갈리지만,
  *  항목 조각은 짧은 목록이라 맞든 틀리든 0.62~0.69 에 몰린다. 그래서 항목은 높은 문턱으로 하나만 띄운다. */
-const PREP_CASE_MIN = 0.68;
+const PREP_CASE_MIN = 0.685; // 2026-12-04 검색용 낱말을 붙인 뒤 13문항 재측정: 맞는 사례 0.689 이상, 틀린 사례 최고 0.682(선량한도)
 const PREP_ITEM_MIN = 0.72;
 const PREP_MAX = 2;       // 카드(항목) 수
 const PREP_CASES = 3;     // 사례 수
