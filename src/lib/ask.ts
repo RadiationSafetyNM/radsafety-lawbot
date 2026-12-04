@@ -25,6 +25,7 @@ const GUIDE_MIN = 0.7;
 // 편(Part)으로 거르기 전 후보 수. 가이드는 수검자 종류별 세 편이고 같은 절 제목이 편마다 되풀이된다 —
 // 편을 가리지 않으면 병원(허가사용자) 질문에 업무대행자 편 조각이 섞인다. 질문 낱말로 한 편만 고른다(_ask.py 와 같다).
 const GUIDE_POOL = 10;
+const GUIDE_FETCH = 40; // 수검 준비 항목 조각이 섞여 와도 지침 후보 GUIDE_POOL 개가 남도록(_ask.py 와 같다)
 const PARTS: [string, string[]][] = [['Part 2', ['업무대행']], ['Part 3', ['운반', '포장', '운송']]];
 const guidePart = (q: string) => PARTS.find(([, words]) => words.some((w) => q.includes(w)))?.[0] ?? 'Part 1';
 const DIFF_MAX = 2;
@@ -188,6 +189,8 @@ function amendOf(r: Row, recent?: Map<string, Amend>): { amended?: { date: strin
 const guideId = (g: GuideRow) => String(g.metadata.guide_id ?? 'kins2022');
 /** KINS 이용자지원간행물(짧은 지침·안내자료) — 수검 가이드가 아닌 것. 편(Part)이 없다. */
 const isPub = (g: GuideRow) => guideId(g) !== 'kins2022';
+/** 회원 앱의 수검 준비 항목 — 답을 만들지 않고 카드로만 보인다. */
+const isPrep = (g: GuideRow) => g.metadata.document_type === 'prep';
 
 function guideTitle(g: GuideRow): string {
     const m = g.metadata as Record<string, string>;
@@ -220,7 +223,9 @@ function citedOnly<T extends { title: string }>(sources: T[], answer: string): T
 async function guideHits(question: string, vec: string): Promise<GuideRow[]> {
     try {
         const part = guidePart(question);
-        const pool = (await rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_POOL }))
+        // 같은 표에 수검 준비 항목(document_type='prep', 카드로만 보이는 자료)이 함께 있다 — 넉넉히 받아 지침 조각만 남긴다
+        const pool = (await rpc<GuideRow[]>('lawbot_guide_match', { query_embedding: vec, match_count: GUIDE_FETCH }))
+            .filter((g) => !isPrep(g)).slice(0, GUIDE_POOL)
             .filter((g) => g.similarity >= GUIDE_MIN && (isPub(g) || String(g.metadata.part ?? '').startsWith(part)));
         if (!pool.length) return [];
         const gid = guideId(pool[0]);
