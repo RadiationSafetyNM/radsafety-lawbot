@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { COOKIE, codeOk, tokenFor, whoOf, gateState, recordFail, PER_IP } from '../lib/gate';
 import { COOKIE_M, SESSION_SEC, passMember, passProblem, sessionFor } from '../lib/pass';
+import { COOKIE_ADM } from '../lib/usage';
 
 // 클라이언트 IP — Vercel 어댑터는 clientAddress 를 준다. 없으면 프록시 헤더.
 let ip = 'unknown';
@@ -22,6 +23,10 @@ if (pass !== null) {
             path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: SESSION_SEC,
         });
         Astro.cookies.delete(COOKIE, { path: '/' });
+        // 앱이 관리자 기기에서 보낸 입장이면 이 브라우저의 이용을 '관리자'로 따로 센다(이용 횟수 집계용 — 권한과 무관).
+        if (Astro.url.searchParams.get('a') === '1')
+            Astro.cookies.set(COOKIE_ADM, '1', { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 60 * 60 * 24 * 365 });
+        else Astro.cookies.delete(COOKIE_ADM, { path: '/' });
         return Astro.redirect('/');
     }
     // 원인을 가른다(2026-12-04) — 예전에는 서명이 안 맞아도 "시간이 지났습니다"로 나와 원인을 찾기 어려웠다.
